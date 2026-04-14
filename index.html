@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Elite AI Trading Journal — TradingView Edition</title>
+
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&display=swap" rel="stylesheet">
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+<script src="https://js.paystack.co/v1/inline.js"></script>
+
+<style>
+:root{
+  --bg:#0b0f14;
+  --panel:#111826;
+  --panel2:#0f1722;
+  --gold:#d4af37;
+  --green:#0f5132;
+  --text:#e8f0ff;
+  --muted:#8aa0b6;
+}
+
+*{box-sizing:border-box}
+body{
+  margin:0;
+  font-family:Inter,sans-serif;
+  background:var(--bg);
+  color:var(--text);
+}
+
+/* TOP BAR */
+.topbar{
+  background:linear-gradient(90deg,var(--panel),#0a1220);
+  padding:14px 20px;
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  border-bottom:1px solid #1b2a3a;
+}
+
+.brand{
+  font-weight:700;
+  color:var(--gold);
+}
+
+.btn{
+  background:var(--gold);
+  border:none;
+  padding:8px 12px;
+  border-radius:8px;
+  font-weight:700;
+  cursor:pointer;
+}
+
+/* LAYOUT */
+.container{
+  display:grid;
+  grid-template-columns:260px 1fr;
+  min-height:100vh;
+}
+
+.sidebar{
+  background:var(--panel);
+  padding:15px;
+  border-right:1px solid #1b2a3a;
+}
+
+.sidebar h3{
+  color:var(--gold);
+}
+
+.sidebar button{
+  width:100%;
+  margin-top:10px;
+  padding:10px;
+  border:none;
+  border-radius:8px;
+  background:var(--panel2);
+  color:var(--text);
+  cursor:pointer;
+}
+
+.sidebar button:hover{
+  background:#1a2a40;
+}
+
+.main{
+  padding:18px;
+}
+
+/* DASHBOARD GRID (TradingView style) */
+.grid{
+  display:grid;
+  grid-template-columns:repeat(4,1fr);
+  gap:12px;
+}
+
+.card{
+  background:var(--panel);
+  padding:14px;
+  border-radius:12px;
+  border:1px solid #1b2a3a;
+}
+
+.card h4{
+  margin:0;
+  color:var(--muted);
+  font-size:12px;
+}
+
+.card p{
+  font-size:20px;
+  margin:8px 0 0;
+  font-weight:700;
+}
+
+/* CHART */
+canvas{
+  width:100%;
+  height:220px;
+  background:#0a1220;
+  border-radius:12px;
+  margin-top:12px;
+}
+
+input{
+  width:100%;
+  padding:10px;
+  margin-top:8px;
+  border-radius:8px;
+  border:1px solid #22344a;
+  background:#0a1220;
+  color:white;
+}
+
+ul{list-style:none;padding:0}
+li{padding:8px;border-bottom:1px solid #1b2a3a;color:var(--muted)}
+
+.ai{
+  background:#05080f;
+  padding:12px;
+  border-radius:10px;
+  color:#00ff88;
+  font-family:monospace;
+  min-height:80px;
+}
+</style>
+</head>
+
+<body>
+
+<div class="topbar">
+  <div class="brand">💎 Elite TradingView AI Journal</div>
+  <button class="btn" onclick="enableNotifications()">Enable Alerts</button>
+</div>
+
+<div class="container">
+
+  <!-- SIDEBAR -->
+  <div class="sidebar">
+    <h3>Control Panel</h3>
+    <button onclick="loadTrades()">Refresh Data</button>
+    <button onclick="runAI()">Run AI Coach</button>
+    <button onclick="mt5Sync()">Sync MT5</button>
+    <button onclick="pay()">Upgrade</button>
+  </div>
+
+  <!-- MAIN -->
+  <div class="main">
+
+    <!-- DASHBOARD -->
+    <div class="grid">
+      <div class="card"><h4>Total Profit</h4><p id="total">0</p></div>
+      <div class="card"><h4>Win Rate</h4><p id="wr">0%</p></div>
+      <div class="card"><h4>Profit Factor</h4><p id="pf">0</p></div>
+      <div class="card"><h4>Expectancy</h4><p id="exp">0</p></div>
+    </div>
+
+    <!-- CHART -->
+    <div class="card">
+      <h4>Equity Curve</h4>
+      <canvas id="chart"></canvas>
+    </div>
+
+    <!-- ADD TRADE -->
+    <div class="card">
+      <h4>Add Trade</h4>
+      <input id="pair" placeholder="Pair" />
+      <input id="profit" type="number" placeholder="Profit" />
+      <button class="btn" onclick="saveTrade()">Save Trade</button>
+    </div>
+
+    <!-- TRADES -->
+    <div class="card">
+      <h4>Trades</h4>
+      <ul id="list"></ul>
+    </div>
+
+    <!-- AI -->
+    <div class="card">
+      <h4>🤖 AI Trading Coach</h4>
+      <div class="ai" id="ai"></div>
+    </div>
+
+  </div>
+</div>
+
+<script>
+// FIREBASE
+const firebaseConfig={apiKey:"YOUR_KEY",authDomain:"YOUR_DOMAIN",projectId:"YOUR_ID"};
+firebase.initializeApp(firebaseConfig);
+const auth=firebase.auth();
+const db=firebase.firestore();
+
+let trades=[];
+
+// SAVE
+function saveTrade(){
+  db.collection("trades").add({
+    pair:pair.value,
+    profit:+profit.value,
+    user:auth.currentUser.uid
+  });
+}
+
+// LOAD
+function loadTrades(){
+  db.collection("trades")
+  .where("user","==",auth.currentUser.uid)
+  .onSnapshot(s=>{
+    trades=[];
+    list.innerHTML="";
+
+    let equity=[];
+    let sum=0;
+
+    s.forEach(d=>{
+      let t=d.data();
+      trades.push(t);
+
+      sum+=t.profit;
+      equity.push(sum);
+
+      list.innerHTML+=`<li>${t.pair} : ${t.profit}</li>`;
+    });
+
+    drawChart(equity);
+    analytics();
+  });
+}
+
+// ANALYTICS (PRO)
+function analytics(){
+  let total=trades.reduce((a,b)=>a+b.profit,0);
+  let wins=trades.filter(t=>t.profit>0);
+  let losses=trades.filter(t=>t.profit<0);
+
+  let wr=(wins.length/(trades.length||1))*100;
+  let pf=Math.abs(wins.reduce((a,b)=>a+b.profit,0)/(losses.reduce((a,b)=>a+b.profit,0)||1));
+  let exp=total/(trades.length||1);
+
+  document.getElementById("total").innerText=total.toFixed(2);
+  document.getElementById("wr").innerText=wr.toFixed(1)+"%";
+  document.getElementById("pf").innerText=pf.toFixed(2);
+  document.getElementById("exp").innerText=exp.toFixed(2);
+}
+
+// CHART (TradingView style simple)
+function drawChart(data){
+  let c=document.getElementById("chart");
+  let ctx=c.getContext("2d");
+
+  c.width=c.offsetWidth;
+  c.height=220;
+
+  ctx.clearRect(0,0,c.width,c.height);
+  ctx.beginPath();
+
+  let max=Math.max(...data,0);
+  let min=Math.min(...data,0);
+
+  data.forEach((v,i)=>{
+    let x=(i/(data.length-1))*c.width;
+    let y=c.height-((v-min)/(max-min||1))*c.height;
+
+    i?ctx.lineTo(x,y):ctx.moveTo(x,y);
+  });
+
+  ctx.strokeStyle="#d4af37";
+  ctx.stroke();
+}
+
+// 🤖 REAL AI COACH
+async function runAI(){
+
+  let payload={
+    trades,
+    summary:{
+      total:trades.reduce((a,b)=>a+b.profit,0),
+      wins:trades.filter(t=>t.profit>0).length,
+      losses:trades.filter(t=>t.profit<0).length
+    }
+  };
+
+  let res=await fetch("https://api.openai.com/v1/chat/completions",{
+    method:"POST",
+    headers:{
+      "Content-Type":"application/json",
+      "Authorization":"Bearer YOUR_OPENAI_KEY"
+    },
+    body:JSON.stringify({
+      model:"gpt-4.1-mini",
+      messages:[{
+        role:"user",
+        content:`You are a professional trading coach. Analyze:
+${JSON.stringify(payload)}
+Give:
+- mistakes
+- strengths
+- discipline score
+- improvement plan`
+      }]
+    })
+  });
+
+  let data=await res.json();
+  ai.innerText=data.choices?.[0]?.message?.content || "AI offline";
+}
+
+// 🔔 PUSH NOTIFICATIONS
+function enableNotifications(){
+  Notification.requestPermission().then(p=>{
+    if(p==="granted"){
+      new Notification("Trading Journal Alerts Enabled 🚀");
+    }
+  });
+}
+
+// 🔗 MT5 SYNC (READY HOOK)
+async function mt5Sync(){
+  alert("MT5 sync endpoint ready (connect broker API here)");
+  // Future: fetch("/mt5-sync")
+}
+
+// 💳 PAYMENT
+function pay(){
+  PaystackPop.setup({
+    key:"YOUR_PAYSTACK_KEY",
+    email:auth.currentUser?.email||"test@mail.com",
+    amount:500000
+  }).openIframe();
+}
+</script>
+
+</body>
+</html>
